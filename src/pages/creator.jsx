@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { useStore, L, go, Badge, Avatar, Status, Modal, Confirm, Field, WorkCard, workSrc, fmt } from '../ui'
-import { CATEGORIES, BADGES } from '../data'
+import { useStore, L, go, Badge, Avatar, Status, Modal, Confirm, Field, WorkCard, PasswordPanel, workSrc, fmt, timeAgo } from '../ui'
+import { upload } from '../api'
+import { CATEGORIES, BADGES, badgeRules } from '../data'
 
 const NAV = [['/creator', 'Dashboard'], ['/creator/portfolio', 'My Portfolio'], ['/creator/experience', 'Project Experience'], ['/creator/profile', 'My Profile'], ['/creator/badge', 'Badge Status']]
 const ICON = { Dashboard: '▦', 'My Portfolio': '▣', 'Project Experience': '☰', 'My Profile': '◉', 'Badge Status': '✿' }
@@ -12,29 +13,29 @@ export function Shell({ nav, active, children, onLogout }) {
 }
 
 export function CreatorShell({ p }) {
-  const { setUser, say, me } = useStore()
+  const { logout, me } = useStore()
   const [ask, setAsk] = useState(false)
   const sub = p[1] || '', active = sub === 'upload' ? '/creator/portfolio' : '/creator' + (sub ? '/' + sub : '')
   const page = { '': <Dash />, portfolio: <Portfolio />, upload: <Upload id={p[2]} />, experience: <Experience />, profile: <EditProfile />, badge: <BadgePage /> }[sub]
   if (!me) return null
   return <><Shell nav={NAV} active={active} onLogout={() => setAsk(true)}>{page || <div className="empty">Page not found.</div>}</Shell>
-    {ask && <Confirm title="Log out?" text="You will need to log in again to manage your portfolio." ok="Logout" onClose={() => setAsk(false)} onOk={() => { setUser(null); say('You have been logged out'); go('/') }} />}</>
+    {ask && <Confirm title="Log out?" text="You will need to log in again to manage your portfolio." ok="Logout" onClose={() => setAsk(false)} onOk={async () => { await logout(); go('/') }} />}</>
 }
 
-function completeness(c, hasExpOrWorks) {
+function completeness(c) {
   const items = [[!!c.avatar, 'profile photo'], [!!c.bio, 'bio'], [!!c.spec, 'specialization'], [c.skills.length >= 3, 'at least 3 skills'], [!!c.showreel, 'showreel'], [Object.keys(c.links).length > 0, 'a social link'], [!!c.cv, 'CV']]
   return [Math.round(items.filter((i) => i[0]).length / items.length * 100), items.filter((i) => !i[0]).map((i) => i[1])]
 }
 
 /* K-01 */
 function Dash() {
-  const { me, works, exp, reqs, reqHist } = useStore()
+  const { me, works } = useStore()
   const mine = works.filter((w) => w.creator === me.id)
   const pub = mine.filter((w) => w.status === 'Published')
   const likes = mine.reduce((a, w) => a + w.likes, 0), cm = mine.reduce((a, w) => a + w.comments.length, 0)
   const [pc, miss] = completeness(me)
   const top = [...mine].sort((a, b) => b.likes - a.likes).slice(0, 3)
-  const act = mine.flatMap((w) => w.comments.filter((c) => !c.mine).map((c) => ({ t: `${c.user} commented on “${w.title}”`, a: c.ago, i: '✎' }))).slice(0, 4)
+  const act = mine.flatMap((w) => w.comments.filter((c) => c.userId !== me.id).map((c) => ({ t: `${c.user} commented on “${w.title}”`, a: timeAgo(c.at), i: '✎', at: c.at }))).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 4)
   const idx = BADGES.indexOf(me.badge)
   return <>
     <div className="row between"><div><h1>Hello, {me.name}</h1><p className="muted">Summary of your portfolio activity</p></div><L to="/creator/upload" className="btn pri">+ Upload Work</L></div>
@@ -65,7 +66,7 @@ function Dash() {
 
 /* K-02 */
 function Portfolio() {
-  const { me, works, setWorks, say } = useStore()
+  const { me, works, act } = useStore()
   const [tab, setTab] = useState('All'), [s, setS] = useState(''), [cat, setCat] = useState(''), [del, setDel] = useState(null)
   const mine = works.filter((w) => w.creator === me.id)
   const cnt = (st) => mine.filter((w) => w.status === st).length
@@ -81,26 +82,35 @@ function Portfolio() {
       <div className="cap"><b>{w.title}</b><div className="meta"><Status s={w.status} /><span>♥ {w.likes} · ✎ {w.comments.length}</span></div>
         <div className="row" style={{ marginTop: 10 }}><L to={`/creator/upload/${w.id}`} className="btn sm grow">Edit</L><button className="btn sm dan grow" onClick={() => setDel(w)}>Delete</button></div></div></div>)}</div>
       : <div className="empty">{mine.length ? 'No works match your filters.' : 'Your portfolio is empty. Upload your first work to show it to everyone.'}</div>}
-    {del && <Confirm title="Delete this work?" text={`“${del.title}” and its comments will be removed. This action cannot be undone.`} onClose={() => setDel(null)} onOk={() => { setWorks(works.filter((w) => w.id !== del.id)); say('Work deleted') }} />}
+    {del && <Confirm title="Delete this work?" text={`“${del.title}” and its comments will be removed. This action cannot be undone.`} onClose={() => setDel(null)} onOk={() => act('DELETE', `/works/${del.id}`, undefined, 'Work deleted')} />}
   </>
 }
 
 /* K-03 */
 function Upload({ id }) {
-  const { me, works, setWorks, say } = useStore()
+  const { me, works, act } = useStore()
   const old = id && works.find((w) => w.id === id && w.creator === me.id)
-  const [f, setF] = useState(old ? { title: old.title, cat: old.cat, desc: old.desc, tools: old.tools, vis: old.status === 'Draft' ? 'draft' : 'publish', url: old.url, file: old.file } : { title: '', cat: '', desc: '', tools: [], vis: 'publish', url: null, file: null })
-  const [tag, setTag] = useState(''), [tried, setTried] = useState(false), [ask, setAsk] = useState(false), [drag, setDrag] = useState(false), [fe, setFe] = useState('')
+  const [f, setF] = useState(old ? { title: old.title, cat: old.cat, desc: old.desc, tools: old.tools, vis: old.status === 'Draft' ? 'draft' : 'publish', url: old.url || null, file: old.file } : { title: '', cat: '', desc: '', tools: [], vis: 'publish', url: null, file: null })
+  const [tag, setTag] = useState(''), [tried, setTried] = useState(false), [ask, setAsk] = useState(false), [drag, setDrag] = useState(false), [fe, setFe] = useState(''), [busy, setBusy] = useState(false)
   if (id && !old) return <div className="empty">Work not found. <L to="/creator/portfolio" style={{ color: 'var(--acc)' }}>Back to My Portfolio</L></div>
-  const pick = (file) => { if (!file) return; if (!/^image\//.test(file.type)) return setFe('Please choose an image file (JPG, PNG, WebP).'); if (file.size > 50 * 1024 * 1024) return setFe('File is larger than 50 MB.'); setFe(''); setF({ ...f, url: URL.createObjectURL(file), file: null }) }
+  const pick = async (file) => {
+    if (!file) return
+    if (!file.type.startsWith('image/')) return setFe('Please choose an image file (JPG, PNG, WebP).')
+    if (file.size > 20 * 1024 * 1024) return setFe('File is larger than 20 MB.')
+    setFe(''); setBusy(true)
+    try { const url = await upload('work', file); setF((x) => ({ ...x, url, file: null })) } catch (x) { setFe(x.message) }
+    setBusy(false)
+  }
   const has = f.url || f.file
   const e = { file: !has && 'A work file is required', title: !f.title.trim() && 'Work title is required', cat: !f.cat && 'Category is required' }
-  const save = (draft) => {
+  const save = async (draft) => {
     setTried(true)
+    if (busy) return
     if (!draft && Object.values(e).some(Boolean)) return
-    if (draft && !f.title.trim()) return setTried(true)
-    const w = { id: old?.id || 'w' + Date.now(), title: f.title.trim(), year: old?.year || 2026, cat: f.cat || 'Others', tools: f.tools, desc: f.desc, url: f.url, file: f.file, creator: me.id, likes: old?.likes || 0, comments: old?.comments || [], status: draft || f.vis === 'draft' ? 'Draft' : 'Published' }
-    setWorks(old ? works.map((x) => x.id === old.id ? w : x) : [w, ...works]); say(draft ? 'Draft saved' : old ? 'Work updated' : 'Work uploaded successfully'); go('/creator/portfolio')
+    if (draft && !f.title.trim()) return
+    const body = { title: f.title, cat: f.cat, desc: f.desc, tools: f.tools, url: f.url, status: draft || f.vis === 'draft' ? 'Draft' : 'Published' }
+    const ok = await act(old ? 'PUT' : 'POST', old ? `/works/${old.id}` : '/works', body, draft ? 'Draft saved' : old ? 'Work updated' : 'Work uploaded successfully')
+    if (ok) go('/creator/portfolio')
   }
   const addTag = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); const t = tag.trim(); if (t && !f.tools.includes(t)) setF({ ...f, tools: [...f.tools, t] }); setTag('') } }
   const prev = { ...f, id: 'x', likes: old?.likes || 0, comments: old?.comments || [], creator: me.id, title: f.title || 'Work Title' }
@@ -108,8 +118,8 @@ function Upload({ id }) {
     <div>
       <h1>{old ? 'Edit Work' : 'Upload New Work'}</h1><p className="small muted" style={{ marginBottom: 16 }}><L to="/creator/portfolio">My Portfolio</L> › {old ? 'Edit Work' : 'Upload Work'}</p>
       <div className="drop" style={drag ? { borderColor: 'var(--acc)' } : null} onDragOver={(ev) => { ev.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={(ev) => { ev.preventDefault(); setDrag(false); pick(ev.dataTransfer.files[0]) }}>
-        <p>{has ? '✓ File selected' : 'Drag & drop your work file here'}</p><p className="small muted">(image · max. 50 MB)</p>
-        <label className="btn sm" style={{ marginTop: 10 }}>{has ? 'Replace File' : 'Choose File'}<input type="file" accept="image/*" hidden onChange={(ev) => pick(ev.target.files[0])} /></label>
+        <p>{busy ? 'Uploading…' : has ? '✓ File selected' : 'Drag & drop your work file here'}</p><p className="small muted">(image · max. 20 MB)</p>
+        <label className="btn sm" style={{ marginTop: 10 }}>{has ? 'Replace File' : 'Choose File'}<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(ev) => pick(ev.target.files[0])} /></label>
       </div>
       {(fe || (tried && e.file)) && <div className="err" role="alert" style={{ marginBottom: 10 }}>{fe || e.file}</div>}
       <div style={{ marginTop: 16 }}>
@@ -121,7 +131,7 @@ function Upload({ id }) {
         <div className="row wrapx" style={{ gap: 6, margin: '-6px 0 14px' }}>{f.tools.map((t) => <button key={t} className="pill on" onClick={() => setF({ ...f, tools: f.tools.filter((x) => x !== t) })}>{t} ×</button>)}</div>
         <Field label="Description"><textarea value={f.desc} onChange={(ev) => setF({ ...f, desc: ev.target.value })} placeholder="Describe your process & the tools you used…" /></Field>
         <div className="row" style={{ marginBottom: 18 }}><b className="small">Visibility</b>{[['publish', 'Publish'], ['draft', 'Save as Draft']].map(([v, l]) => <label className="chk" key={v}><input type="radio" name="vis" checked={f.vis === v} onChange={() => setF({ ...f, vis: v })} />{l}</label>)}</div>
-        <div className="row between"><button className="btn" onClick={() => setAsk(true)}>Cancel</button><div className="row"><button className="btn" onClick={() => save(true)}>Save Draft</button><button className="btn pri" onClick={() => save(false)}>{old ? 'Save Changes' : 'Upload Work'}</button></div></div>
+        <div className="row between"><button className="btn" onClick={() => setAsk(true)}>Cancel</button><div className="row"><button className="btn" onClick={() => save(true)}>Save Draft</button><button className="btn pri" onClick={() => save(false)} disabled={busy}>{old ? 'Save Changes' : 'Upload Work'}</button></div></div>
         {tried && !f.title.trim() && <div className="err" style={{ textAlign: 'right' }}>Add a title to save a draft.</div>}
       </div>
     </div>
@@ -136,15 +146,16 @@ function Upload({ id }) {
 
 /* K-04 */
 function Experience() {
-  const { me, exp, setExp, say } = useStore()
+  const { me, exp, act } = useStore()
   const blank = { title: '', org: '', role: '', start: '', end: '', type: 'Commercial', desc: '', link: '' }
   const [f, setF] = useState(blank), [eid, setEid] = useState(null), [tried, setTried] = useState(false), [del, setDel] = useState(null)
   const list = exp[me.id] || []
   const years = Array.from({ length: 16 }, (_, i) => String(2026 - i))
-  const save = () => {
+  const save = async () => {
     setTried(true); if (!f.title.trim() || !f.role.trim()) return
-    const item = { ...f, end: f.end || f.start || 'Present', id: eid || 'e' + Date.now() }
-    setExp({ ...exp, [me.id]: eid ? list.map((x) => x.id === eid ? item : x) : [item, ...list] }); setF(blank); setEid(null); setTried(false); say('Experience saved')
+    const { id: _id, ...body } = f
+    const ok = await act(eid ? 'PUT' : 'POST', eid ? `/exp/${eid}` : '/exp', body, 'Experience saved')
+    if (ok) { setF(blank); setEid(null); setTried(false) }
   }
   return <>
     <h1>Project Experience</h1><p className="muted">Commercial & academic project history (shown on your public profile)</p>
@@ -166,22 +177,30 @@ function Experience() {
         <div className="row between"><button className="btn" onClick={() => { setF(blank); setEid(null); setTried(false) }}>Cancel</button><button className="btn pri" onClick={save}>Save Experience</button></div>
       </div>
     </div>
-    {del && <Confirm title="Delete this experience?" text={`“${del.title}” will be removed from your public profile.`} onClose={() => setDel(null)} onOk={() => { setExp({ ...exp, [me.id]: list.filter((x) => x.id !== del.id) }); say('Experience deleted') }} />}
+    {del && <Confirm title="Delete this experience?" text={`“${del.title}” will be removed from your public profile.`} onClose={() => setDel(null)} onOk={() => act('DELETE', `/exp/${del.id}`, undefined, 'Experience deleted')} />}
   </>
 }
 
 /* K-05 */
 function EditProfile() {
-  const { me, creators, setCreators, say } = useStore()
-  const [f, setF] = useState({ name: me.name, spec: me.spec, bio: me.bio, skills: me.skills, avatar: me.avatar, showreel: me.showreel || '', cv: me.cv, cvName: me.cv ? me.cv.split('/').pop() : '', ArtStation: me.links.ArtStation || '', Behance: me.links.Behance || '', LinkedIn: me.links.LinkedIn || '', Instagram: me.links.Instagram || '' })
+  const { me, act, say } = useStore()
+  const [f, setF] = useState({ name: me.name, spec: me.spec, bio: me.bio, skills: me.skills, avatar: me.avatar, showreel: me.showreel || '', cv: me.cv, cvName: me.cv ? me.cv.split('/').pop() : '', ArtStation: me.links.ArtStation || '', Behance: me.links.Behance || '', LinkedIn: me.links.LinkedIn || '', Instagram: (me.links.Instagram || '').replace(/^https?:\/\/(www\.)?instagram\.com\//, '').replace(/\/$/, '') })
   const [tag, setTag] = useState(''), [tried, setTried] = useState(false)
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
   const save = () => {
     setTried(true); if (!f.name.trim() || !f.spec.trim()) return
-    const links = Object.fromEntries(['ArtStation', 'Behance', 'LinkedIn', 'Instagram'].filter((k) => f[k]).map((k) => [k, f[k]]))
-    setCreators(creators.map((c) => c.id === me.id ? { ...c, name: f.name.trim(), spec: f.spec, bio: f.bio, skills: f.skills, avatar: f.avatar, showreel: f.showreel, cv: f.cv, links } : c)); say('Profile saved')
+    act('PUT', '/profile', { name: f.name, spec: f.spec, bio: f.bio, skills: f.skills, avatar: f.avatar, cv: f.cv, showreel: f.showreel, links: { ArtStation: f.ArtStation, Behance: f.Behance, LinkedIn: f.LinkedIn, Instagram: f.Instagram } }, 'Profile saved')
   }
-  const photo = (file) => { if (file) setF({ ...f, avatar: URL.createObjectURL(file) }) }
+  const photo = async (file) => {
+    if (!file) return
+    if (!/^image\/(png|jpeg)$/.test(file.type)) return say('Please choose a JPG or PNG image.')
+    if (file.size > 2 * 1024 * 1024) return say('Photo is larger than 2 MB.')
+    try { setF({ ...f, avatar: await upload('avatar', file) }) } catch (x) { say(x.message) }
+  }
+  const cvPick = async (file) => {
+    if (!file) return
+    try { setF({ ...f, cv: await upload('cv', file), cvName: file.name }) } catch (x) { say(x.message) }
+  }
   return <div className="two" style={{ gridTemplateColumns: '1.5fr 1fr' }}>
     <div><h1 style={{ marginBottom: 16 }}>Edit Profile</h1>
       <div className="row" style={{ marginBottom: 18 }}><Avatar c={{ name: f.name, avatar: f.avatar }} cls="lg" /><div><label className="btn sm">Change Photo<input type="file" accept="image/png,image/jpeg" hidden onChange={(e) => photo(e.target.files[0])} /></label><div className="hint">JPG/PNG, max. 2 MB</div></div></div>
@@ -198,11 +217,12 @@ function EditProfile() {
       <div className="panel"><Field label="Showreel / Demo Reel Link" hint="YouTube or Vimeo link, shown as “Watch Showreel” on your public profile"><input type="url" value={f.showreel} onChange={set('showreel')} placeholder="https://youtube.com/watch?v=…" /></Field></div>
       <div className="panel"><h3>CV</h3>
         {f.cv ? <div className="row between small"><span>📄 {f.cvName}</span><span className="row"><a className="btn sm" href={f.cv} target="_blank" rel="noreferrer">View</a><button className="btn sm dan" onClick={() => setF({ ...f, cv: null, cvName: '' })}>Remove</button></span></div> : <p className="small muted">No CV uploaded yet.</p>}
-        <label className="btn sm" style={{ marginTop: 10 }}>{f.cv ? 'Replace CV' : 'Upload CV (PDF)'}<input type="file" accept="application/pdf" hidden onChange={(e) => { const x = e.target.files[0]; if (x) setF({ ...f, cv: URL.createObjectURL(x), cvName: x.name }) }} /></label></div>
+        <label className="btn sm" style={{ marginTop: 10 }}>{f.cv ? 'Replace CV' : 'Upload CV (PDF)'}<input type="file" accept="application/pdf" hidden onChange={(e) => cvPick(e.target.files[0])} /></label></div>
       <Field label="ArtStation"><input type="url" value={f.ArtStation} onChange={set('ArtStation')} placeholder="https://artstation.com/…" /></Field>
       <Field label="Behance / Website"><input type="url" value={f.Behance} onChange={set('Behance')} placeholder="https://" /></Field>
       <Field label="LinkedIn"><input type="url" value={f.LinkedIn} onChange={set('LinkedIn')} placeholder="https://linkedin.com/in/…" /></Field>
       <Field label="Instagram"><input type="text" value={f.Instagram} onChange={set('Instagram')} placeholder="@username" /></Field>
+      <PasswordPanel />
       <div className="note">Only you can see the Edit Profile button.</div>
     </div>
   </div>
@@ -210,22 +230,18 @@ function EditProfile() {
 
 /* K-07 */
 function BadgePage() {
-  const { me, works, exp, reqs, setReqs, reqHist, setReqHist, say } = useStore()
+  const { me, works, exp, reqs, act } = useStore()
   const [modal, setModal] = useState(null), [reason, setReason] = useState(''), [ev, setEv] = useState(''), [tried, setTried] = useState(false)
-  const nW = works.filter((w) => w.creator === me.id && w.status === 'Published').length, ex = exp[me.id] || [], comm = ex.some((x) => x.type === 'Commercial')
+  const nW = works.filter((w) => w.creator === me.id && w.status === 'Published').length, ex = exp[me.id] || []
   const idx = BADGES.indexOf(me.badge), pending = reqs.find((r) => r.creator === me.id && r.status === 'Pending')
-  const rules = {
-    Sprout: [['Active account', true], ['At least 1 published work', nW >= 1]],
-    Sapling: [['Alumni status', me.status === 'Alumni'], ['At least 5 works + 1 project experience', nW >= 5 && ex.length >= 1]],
-    Ficus: [['Commercial project experience', comm], ['Complete portfolio & showreel', !!me.showreel && nW >= 5]],
-  }
+  const rules = badgeRules(me, nW, ex)
   const desc = { Sprout: 'Active student', Sapling: 'Recent graduate', Ficus: 'Professional practitioner' }
-  const submit = () => {
+  const submit = async () => {
     setTried(true); if (!reason.trim()) return
-    const r = { id: 'b' + Date.now(), creator: me.id, from: me.badge, to: modal, date: '2026-10-22', status: 'Pending', works: nW, exp: ex.length, showreel: !!me.showreel, reason, evidence: ev, note: '' }
-    setReqs([r, ...reqs]); setReqHist([{ id: r.id, date: r.date, req: `${me.badge} → ${modal}`, status: 'Pending', note: 'Under admin review' }, ...reqHist]); setModal(null); setReason(''); setEv(''); setTried(false); say('Badge request submitted')
+    const ok = await act('POST', '/badge-requests', { to: modal, reason, evidence: ev }, 'Badge request submitted')
+    if (ok) { setModal(null); setReason(''); setEv(''); setTried(false) }
   }
-  const hist = reqHist.map((h) => { const r = reqs.find((x) => x.id === h.id); return r ? { ...h, status: r.status, note: r.status === 'Pending' ? 'Under admin review' : r.note || h.note } : h })
+  const hist = reqs.filter((r) => r.creator === me.id).sort((a, b) => b.date.localeCompare(a.date)).map((r) => ({ id: r.id, date: r.date, req: `${r.from} → ${r.to}`, status: r.status, note: r.status === 'Pending' ? 'Under admin review' : r.note }))
   return <>
     <h1>Badge Status</h1><p className="muted" style={{ marginBottom: 16 }}>Badges show your career development stage</p>
     <div className="grid g3">{BADGES.map((b, i) => {

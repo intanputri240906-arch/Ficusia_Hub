@@ -1,25 +1,21 @@
 import { useState } from 'react'
-import { useStore, L, go, Badge, Avatar, Status, Modal, Confirm, Field, JobLogo, Pager, fmt, download, workSrc } from '../ui'
+import { useStore, L, go, Badge, Avatar, Status, Modal, Confirm, Field, JobLogo, Pager, PasswordPanel, fmt, download, workSrc, today } from '../ui'
+import { api } from '../api'
 import { Shell } from './creator'
 import { CATEGORIES, BADGES } from '../data'
 
-const NAV = [['/admin', 'Dashboard'], ['/admin/jobs', 'Job Listings'], ['/admin/badges', 'Badge Verification'], ['/admin/creators', 'Creator Data'], ['/admin/moderation', 'Content Moderation'], ['/admin/reports', 'Reports']]
+const NAV = [['/admin', 'Dashboard'], ['/admin/jobs', 'Job Listings'], ['/admin/badges', 'Badge Verification'], ['/admin/creators', 'Creator Data'], ['/admin/moderation', 'Content Moderation'], ['/admin/reports', 'Reports'], ['/admin/account', 'My Account']]
 export function AdminShell({ p }) {
-  const { setUser, say } = useStore()
+  const { logout } = useStore()
   const [ask, setAsk] = useState(false)
   const sub = p[1] || '', active = sub === 'jobs' || sub === 'job' ? '/admin/jobs' : '/admin' + (sub ? '/' + sub : '')
-  const page = { '': <Dash />, jobs: <Jobs />, job: <JobForm id={p[2]} />, badges: <Badges />, creators: <CreatorData />, moderation: <Moderation />, reports: <Reports /> }[sub]
+  const page = { '': <Dash />, jobs: <Jobs />, job: <JobForm id={p[2]} />, badges: <Badges />, creators: <CreatorData />, moderation: <Moderation />, reports: <Reports />, account: <Account /> }[sub]
   return <><Shell nav={NAV} active={active} onLogout={() => setAsk(true)}>{page || <div className="empty">Page not found.</div>}</Shell>
-    {ask && <Confirm title="Log out?" text="You will return to the public home page." ok="Logout" onClose={() => setAsk(false)} onOk={() => { setUser(null); say('You have been logged out'); go('/') }} />}</>
+    {ask && <Confirm title="Log out?" text="You will return to the public home page." ok="Logout" onClose={() => setAsk(false)} onOk={async () => { await logout(); go('/') }} />}</>
 }
 const useReqAction = () => {
-  const { reqs, setReqs, creators, setCreators, reqHist, setReqHist, say, creator } = useStore()
-  return (r, ok, note = '') => {
-    setReqs(reqs.map((x) => x.id === r.id ? { ...x, status: ok ? 'Approved' : 'Rejected', note: note || (ok ? 'Approved.' : '') } : x))
-    if (ok) setCreators(creators.map((c) => c.id === r.creator ? { ...c, badge: r.to } : c))
-    setReqHist(reqHist.map((h) => h.id === r.id ? { ...h, status: ok ? 'Approved' : 'Rejected', note: note || (ok ? 'Approved.' : '') } : h))
-    say(`${creator(r.creator)?.name}: badge request ${ok ? 'approved' : 'rejected'}`)
-  }
+  const { act: call, creator } = useStore()
+  return (r, ok, note = '') => call('POST', `/badge-requests/${r.id}/decision`, { approve: ok, note }, `${creator(r.creator)?.name}: badge request ${ok ? 'approved' : 'rejected'}`)
 }
 
 /* A-01 */
@@ -27,7 +23,8 @@ function Dash() {
   const { creators, works, jobs, reqs, reports } = useStore()
   const act = useReqAction()
   const pend = reqs.filter((r) => r.status === 'Pending'), rep = reports.filter((r) => r.status === 'Pending' || r.status === 'Under review')
-  const soon = jobs.filter((j) => j.status === 'Active' && j.deadline <= '2026-11-20' && j.deadline >= '2026-10-22').length
+  const t0 = today(), t14 = (() => { const d = new Date(); d.setDate(d.getDate() + 14); return d.toISOString().slice(0, 10) })()
+  const soon = jobs.filter((j) => j.status === 'Active' && j.deadline >= t0 && j.deadline <= t14).length
   const byCat = CATEGORIES.map((c) => [c, works.filter((w) => w.cat === c).length]), max = Math.max(1, ...byCat.map((x) => x[1]))
   const byBadge = BADGES.map((b) => [b, creators.filter((c) => c.badge === b).length])
   return <>
@@ -40,7 +37,7 @@ function Dash() {
     </div>
     <div className="two" style={{ gridTemplateColumns: '1.4fr 1fr 1fr' }}>
       <div className="panel"><h3>Works per Category</h3><div className="bars">{byCat.map(([c, n]) => <div key={c}><span>{n}</span><i style={{ height: `${n / max * 100}%` }} /><span>{c.replace(' Animation', '').replace('Motion Graphic', 'Motion')}</span></div>)}</div></div>
-      <div className="panel"><h3>Creators per Badge</h3>{byBadge.map(([b, n]) => <div key={b}><div className="row between small"><b>{b}</b><span>{n}</span></div><div className="hb"><i style={{ width: `${n / creators.length * 100}%` }} /></div></div>)}</div>
+      <div className="panel"><h3>Creators per Badge</h3>{byBadge.map(([b, n]) => <div key={b}><div className="row between small"><b>{b}</b><span>{n}</span></div><div className="hb"><i style={{ width: `${n / Math.max(1, creators.length) * 100}%` }} /></div></div>)}</div>
       <div className="panel" style={{ background: '#222' }}><h3>Action Needed</h3>
         {[[pend.length, 'badge requests', '/admin/badges'], [rep.length, 'content reports', '/admin/moderation'], [soon, 'jobs closing soon', '/admin/jobs']].map(([n, t, to]) => <L key={t} to={to} className="row" style={{ padding: '8px 0' }}><b style={{ fontSize: 26, width: 36 }}>{n}</b><span className="muted">{t}</span></L>)}</div>
     </div>
@@ -56,7 +53,7 @@ function ReqRow({ r, act }) {
 
 /* A-02 */
 function Jobs() {
-  const { jobs, setJobs, say } = useStore()
+  const { jobs, act } = useStore()
   const [s, setS] = useState(''), [st, setSt] = useState('All'), [ty, setTy] = useState(''), [page, setPage] = useState(1), [del, setDel] = useState(null)
   const list = jobs.filter((j) => (j.title + j.company).toLowerCase().includes(s.toLowerCase()) && (st === 'All' || j.status === st) && (!ty || j.type === ty)), per = 6
   return <>
@@ -71,22 +68,23 @@ function Jobs() {
         <td><div className="row" style={{ gap: 6 }}><L to={`/admin/job/${j.id}`} className="btn sm">Edit</L><button className="btn sm dan" onClick={() => setDel(j)}>Delete</button></div></td></tr>)}</tbody></table></div>
     {!list.length && <div className="empty" style={{ marginTop: 12 }}>No jobs match your filters.</div>}
     <div className="row between" style={{ marginTop: 10 }}><span className="small muted">Showing {list.length ? (page - 1) * per + 1 : 0}–{Math.min(page * per, list.length)} of {list.length} jobs</span><Pager page={page} pages={Math.ceil(list.length / per)} set={setPage} /></div>
-    {del && <Confirm title="Delete this job?" text="This action cannot be undone." onClose={() => setDel(null)} onOk={() => { setJobs(jobs.filter((j) => j.id !== del.id)); say('Job deleted') }} />}
+    {del && <Confirm title="Delete this job?" text="This action cannot be undone." onClose={() => setDel(null)} onOk={() => act('DELETE', `/jobs/${del.id}`, undefined, 'Job deleted')} />}
   </>
 }
 
 /* A-03 */
 function JobForm({ id }) {
-  const { jobs, setJobs, say } = useStore()
+  const { jobs, act } = useStore()
   const old = jobs.find((j) => j.id === id)
-  const [f, setF] = useState(old ? { ...old, qualText: old.qual.join('\n') } : { title: '', company: '', type: '', location: '', deadline: '', apply: '', desc: '', qualText: '', status: 'Active' })
+  const [f, setF] = useState(old ? { ...old, location: old.location || '', desc: old.desc || '', qualText: (old.qual || []).join('\n') } : { title: '', company: '', type: '', location: '', deadline: '', apply: '', desc: '', qualText: '', status: 'Active' })
   const [tried, setTried] = useState(false)
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
   const e = { title: !f.title.trim() && 'Position is required', company: !f.company.trim() && 'Studio / company is required', type: !f.type && 'Select a type', deadline: !f.deadline && 'Deadline is required', apply: !/^https?:\/\//.test(f.apply) && 'Enter a valid link starting with https://' }
-  const save = (status) => {
+  const save = async (status) => {
     setTried(true); if (Object.values(e).some(Boolean)) return
-    const job = { ...(old || { id: 'j' + Date.now(), interested: 0, posted: '2026-10-22', skills: [] }), ...f, status, qual: f.qualText.split('\n').filter(Boolean) }; delete job.qualText
-    setJobs(old ? jobs.map((j) => j.id === old.id ? job : j) : [job, ...jobs]); say(status === 'Draft' ? 'Draft saved' : 'Job published'); go('/admin/jobs')
+    const body = { title: f.title, company: f.company, type: f.type, location: f.location, deadline: f.deadline, apply: f.apply, desc: f.desc, qual: f.qualText.split('\n').filter(Boolean), skills: old?.skills, status }
+    const ok = await act(old ? 'PUT' : 'POST', old ? `/jobs/${old.id}` : '/jobs', body, status === 'Draft' ? 'Draft saved' : 'Job published')
+    if (ok) go('/admin/jobs')
   }
   const pv = { title: f.title || 'Position / Job Title', company: f.company || 'Studio Name', type: f.type || 'Internship' }
   return <div className="two" style={{ gridTemplateColumns: '1.6fr 1fr' }}>
@@ -137,8 +135,8 @@ function Badges() {
 
 /* A-05 */
 function CreatorData() {
-  const { creators, setCreators, works, say } = useStore()
-  const [f, setF] = useState({ q: '', badge: '', status: '', acc: '' }), [view, setView] = useState(null), [ed, setEd] = useState(null)
+  const { creators, works, act, say } = useStore()
+  const [f, setF] = useState({ q: '', badge: '', status: '', acc: '' }), [view, setView] = useState(null), [ed, setEd] = useState(null), [tmp, setTmp] = useState(null), [rm, setRm] = useState(null)
   const list = creators.filter((c) => (c.name + c.email).toLowerCase().includes(f.q.toLowerCase()) && (!f.badge || c.badge === f.badge) && (!f.status || c.status === f.status) && (!f.acc || (c.active ? 'Active' : 'Inactive') === f.acc))
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
   const wn = (c) => works.filter((w) => w.creator === c.id).length
@@ -155,25 +153,29 @@ function CreatorData() {
       <tbody>{list.map((c) => <tr key={c.id}><td><div className="row"><Avatar c={c} /><b>{c.name}</b></div></td><td className="muted">{c.email}</td><td>{c.status}</td><td><Badge b={c.badge} /></td><td>{wn(c)}</td><td><Status s={c.active ? 'Active' : 'Inactive'} /></td>
         <td><div className="row" style={{ gap: 6 }}><button className="btn sm" onClick={() => setView(c)}>View</button><button className="btn sm" onClick={() => setEd({ ...c })}>Edit</button></div></td></tr>)}</tbody></table></div>
     {!list.length && <div className="empty" style={{ marginTop: 12 }}>No creators match your filters.</div>}
-    <p className="small muted" style={{ marginTop: 10 }}>“Edit” actions: change badge manually · deactivate / activate account · reset password.</p>
+    <p className="small muted" style={{ marginTop: 10 }}>“Edit” lets you change a badge, deactivate / activate an account, reset a password or delete the account.</p>
     {view && <Modal onClose={() => setView(null)}><div className="row"><Avatar c={view} cls="md" /><div><h3>{view.name}</h3><div className="small muted">{view.email}</div></div></div>
       <div style={{ margin: '14px 0' }}>{[['Specialization', view.spec], ['Status', view.status], ['Badge', view.badge], ['Works', wn(view)], ['Skills', view.skills.join(', ') || '—']].map(([a, b]) => <div className="row between small" key={a} style={{ padding: '4px 0' }}><span className="muted">{a}</span><b>{b}</b></div>)}</div>
       <div className="row" style={{ justifyContent: 'flex-end' }}><L to={`/creators/${view.id}`} className="btn" target="_blank">Public profile ↗</L><button className="btn pri" onClick={() => setView(null)}>Close</button></div></Modal>}
     {ed && <Modal onClose={() => setEd(null)}><h3>Edit {ed.name}</h3>
       <Field label="Badge"><select value={ed.badge} onChange={(e) => setEd({ ...ed, badge: e.target.value })}>{BADGES.map((b) => <option key={b}>{b}</option>)}</select></Field>
       <Field label="Account"><select value={ed.active ? 'Active' : 'Inactive'} onChange={(e) => setEd({ ...ed, active: e.target.value === 'Active' })}><option>Active</option><option>Inactive</option></select></Field>
-      <button className="btn sm" onClick={() => say('Password reset email sent (demo)')}>Reset password</button>
-      <div className="row" style={{ justifyContent: 'flex-end', marginTop: 18 }}><button className="btn" onClick={() => setEd(null)}>Cancel</button><button className="btn pri" onClick={() => { setCreators(creators.map((c) => c.id === ed.id ? ed : c)); setEd(null); say('Creator updated') }}>Save changes</button></div></Modal>}
+      <div className="row"><button className="btn sm" onClick={async () => { const r = await act('POST', `/creators/${ed.id}/reset-password`); if (r?.password) { setTmp({ name: ed.name, password: r.password }); setEd(null) } }}>Reset password</button><button className="btn sm dan" onClick={() => { setRm(ed); setEd(null) }}>Delete account</button></div>
+      <div className="row" style={{ justifyContent: 'flex-end', marginTop: 18 }}><button className="btn" onClick={() => setEd(null)}>Cancel</button><button className="btn pri" onClick={async () => { if (await act('PUT', `/creators/${ed.id}`, { badge: ed.badge, active: ed.active }, 'Creator updated')) setEd(null) }}>Save changes</button></div></Modal>}
+    {tmp && <Modal onClose={() => setTmp(null)}><h3>Temporary password for {tmp.name}</h3><p className="muted small" style={{ margin: '8px 0 12px' }}>Share it with the creator privately. It is shown only once; they can change it under My Profile.</p>
+      <div className="panel" style={{ fontFamily: 'monospace', fontSize: 20, textAlign: 'center', userSelect: 'all' }}>{tmp.password}</div>
+      <div className="row" style={{ justifyContent: 'flex-end', marginTop: 16 }}><button className="btn" onClick={() => { navigator.clipboard?.writeText(tmp.password); say('Password copied') }}>Copy</button><button className="btn pri" onClick={() => setTmp(null)}>Done</button></div></Modal>}
+    {rm && <Confirm title={`Delete ${rm.name}?`} text="The account, its works, experience and badge requests will be permanently removed. This cannot be undone." onClose={() => setRm(null)} onOk={() => act('DELETE', `/creators/${rm.id}`, undefined, 'Account deleted')} />}
   </>
 }
 
 /* A-06 */
 function Moderation() {
-  const { reports, setReports, works, setWorks, say } = useStore()
+  const { reports, works, act } = useStore()
   const [tab, setTab] = useState('Incoming Reports'), [del, setDel] = useState(null)
   const inc = reports.filter((r) => r.status === 'Pending' || r.status === 'Under review')
   const list = tab === 'Incoming Reports' ? inc : tab === 'All Works' ? reports.filter((r) => r.kind === 'Work') : reports.filter((r) => r.kind === 'Comment')
-  const upd = (r, st, m) => { setReports(reports.map((x) => x.id === r.id ? { ...x, status: st } : x)); say(m) }
+  const run = (r, action, m) => act('POST', `/reports/${r.id}/action`, { action }, m)
   return <>
     <h1>Content Moderation</h1>
     <div className="tb" style={{ marginTop: 12 }}>{[`Incoming Reports`, 'All Works', 'All Comments'].map((t) => <button key={t} className={'pill' + (tab === t ? ' on' : '')} onClick={() => setTab(t)}>{t}{t === 'Incoming Reports' ? ` (${inc.length})` : ''}</button>)}</div>
@@ -182,12 +184,12 @@ function Moderation() {
       <div><span className="pill on">{r.kind}</span><div><b>{r.kind === 'Comment' ? `“${r.text}”` : r.text}</b></div><div className="small muted">by {r.author} · reported by {r.by} · {fmt(r.date)}</div></div>
       <div><div className="row" style={{ justifyContent: 'flex-end', marginBottom: 8 }}><span className="pill">{r.reason}</span><Status s={r.status} /></div>
         <div className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
-          {w ? <L to={`/works/${w.id}`} className="btn sm" target="_blank">View</L> : <button className="btn sm" onClick={() => say(`“${r.text}”`)}>View</button>}
-          <button className="btn sm pri" onClick={() => { if (w) setWorks(works.map((x) => x.id === w.id ? { ...x, status: 'Draft' } : x)); upd(r, 'Hidden', 'Content hidden from public') }}>Hide</button>
+          {w ? <L to={`/works/${w.id}`} className="btn sm" target="_blank">View</L> : <span className="small muted">No target</span>}
+          <button className="btn sm pri" onClick={() => run(r, 'hide', 'Content hidden from public')}>Hide</button>
           <button className="btn sm dan" onClick={() => setDel(r)}>Delete</button>
-          <button className="btn sm" onClick={() => upd(r, 'Dismissed', 'Report dismissed')}>Dismiss</button></div></div></div> })}
+          <button className="btn sm" onClick={() => run(r, 'dismiss', 'Report dismissed')}>Dismiss</button></div></div></div> })}
     {!list.length && <div className="empty">Nothing to review here.</div>}
-    {del && <Confirm title="Delete this content?" text="The content will be permanently removed. This action cannot be undone." onClose={() => setDel(null)} onOk={() => { if (del.work) setWorks(works.filter((x) => x.id !== del.work)); setReports(reports.filter((x) => x.id !== del.id)); say('Content deleted') }} />}
+    {del && <Confirm title="Delete this content?" text="The content will be permanently removed. This action cannot be undone." onClose={() => setDel(null)} onOk={() => run(del, 'delete', 'Content deleted')} />}
   </>
 }
 
@@ -218,5 +220,26 @@ function Reports() {
       <div style={{ margin: '14px 0' }}>{[...rows, ...extra].map(([k, n]) => <div className="row between small" key={k} style={{ padding: '5px 0', borderTop: '1px solid var(--line)' }}><span className="muted">{k}</span><b>{n}</b></div>)}</div>
       <div className="row"><button className="btn sm pri" onClick={() => window.print()}>PDF</button><button className="btn sm" onClick={() => download(file + '.csv', [[t, per], ...rows, ...extra])}>Excel</button><button className="btn sm" onClick={() => window.print()}>Print</button></div>
       <p className="small muted" style={{ marginTop: 12 }}>Updated: {stamp}</p></div> })}</div>
+  </>
+}
+
+/* Admin account: change login email and password */
+function Account() {
+  const { user, setUser, say } = useStore()
+  const [em, setEm] = useState({ email: user.email, current: '' }), [err, setErr] = useState('')
+  const save = async (e) => {
+    e.preventDefault()
+    try { const r = await api('PUT', '/auth/email', em); setUser(r.user); setEm({ email: r.user.email, current: '' }); setErr(''); say('Login email updated') } catch (x) { setErr(x.message) }
+  }
+  return <>
+    <h1>My Account</h1><p className="muted">Signed in as {user.email}</p>
+    <div className="two" style={{ gridTemplateColumns: '1fr 1fr', marginTop: 8 }}>
+      <form className="panel" onSubmit={save}><h3>Login Email</h3>
+        <Field label="Email"><input type="email" value={em.email} onChange={(e) => { setEm({ ...em, email: e.target.value }); setErr('') }} autoComplete="username" /></Field>
+        <Field label="Current password" hint="Required to confirm the change"><input type="password" value={em.current} onChange={(e) => { setEm({ ...em, current: e.target.value }); setErr('') }} autoComplete="current-password" /></Field>
+        {err && <div className="err" role="alert" style={{ marginBottom: 10 }}>{err}</div>}
+        <button className="btn pri" disabled={!em.current || em.email === user.email}>Update email</button></form>
+      <PasswordPanel />
+    </div>
   </>
 }

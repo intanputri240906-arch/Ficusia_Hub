@@ -1,11 +1,10 @@
 import { useMemo, useState } from 'react'
-import { useStore, L, go, WorkCard, Badge, Avatar, JobLogo, Pager, Modal, Field, Status, fmt, workSrc } from '../ui'
-import { CATEGORIES, TOOLS, BADGES, education, honors, img } from '../data'
+import { useStore, L, go, WorkCard, Badge, Avatar, JobLogo, Pager, Modal, Field, Status, fmt, workSrc, timeAgo, today } from '../ui'
+import { CATEGORIES, TOOLS, BADGES } from '../data'
 
-const TODAY = '2026-10-22'
 const q = () => new URLSearchParams((location.hash.split('?')[1] || ''))
 const pubWorks = (works) => works.filter((w) => w.status === 'Published')
-const openJobs = (jobs) => jobs.filter((j) => j.status === 'Active' && j.deadline >= TODAY)
+const openJobs = (jobs) => jobs.filter((j) => j.status === 'Active' && j.deadline >= today())
 
 /* ---------- P-01 ---------- */
 export function Home() {
@@ -13,11 +12,11 @@ export function Home() {
   const [cat, setCat] = useState('All')
   const [text, setText] = useState('')
   const list = pubWorks(works).filter((w) => cat === 'All' || w.cat === cat).sort((a, b) => b.year - a.year).slice(0, 4)
-  const feat = works.find((w) => w.id === 'w6')
+  const feat = [...pubWorks(works)].sort((a, b) => b.likes - a.likes)[0]
   const submit = (e) => { e.preventDefault(); go('/works' + (text ? '?q=' + encodeURIComponent(text) : '')) }
   return <>
     <section className="hero">
-      <img src={feat.url || img(feat.file)} alt="" />
+      {feat && <img src={workSrc(feat)} alt="" />}
       <div className="wrap">
         <h1>Animation Creator Showcase & Careers</h1>
         <p>Browse the portfolios of Animation students and alumni. Open to everyone, no login required.</p>
@@ -26,7 +25,7 @@ export function Home() {
           <button className="btn pri">Search</button>
         </form>
       </div>
-      <L to={`/works/${feat.id}`} className="credit">Featured: {feat.title} by Riki Oktav</L>
+      {feat && <L to={`/works/${feat.id}`} className="credit">Featured: {feat.title} by {creators.find((c) => c.id === feat.creator)?.name}</L>}
     </section>
     <div className="wrap">
       <div className="bar between">
@@ -67,7 +66,7 @@ export function Works() {
   const apply = (n) => { setF(n); setD(n); setPage(1) }
   const list = useMemo(() => {
     let r = pubWorks(works).filter((w) => {
-      const c = creator(w.creator)
+      const c = creator(w.creator) || { name: '', skills: [], badge: '' }
       const hay = (w.title + w.cat + w.tools.join(' ') + c.name + c.skills.join(' ')).toLowerCase()
       return hay.includes(f.q.toLowerCase()) && (!f.cats.length || f.cats.includes(w.cat)) && (!f.tools.length || f.tools.some((t) => w.tools.includes(t) || c.skills.includes(t))) && (!f.badges.length || f.badges.includes(c.badge))
     })
@@ -108,18 +107,18 @@ export function Works() {
 
 /* ---------- P-03 / K-06 ---------- */
 export function WorkDetail({ id }) {
-  const { works, setWorks, creator, user, me, liked, setLiked, say, reports, setReports } = useStore()
+  const { works, creator, user, say, act } = useStore()
   const [text, setText] = useState('')
   const [edit, setEdit] = useState(null)
   const [rep, setRep] = useState(null)
   const w = works.find((x) => x.id === id)
   if (!w || (w.status !== 'Published' && w.creator !== user?.id && user?.role !== 'admin')) return <div className="wrap"><div className="empty" style={{ marginTop: 40 }}>This work is not available. <L to="/works" style={{ color: 'var(--acc)' }}>Browse works</L></div></div>
-  const c = creator(w.creator), isL = liked[w.id], more = pubWorks(works).filter((x) => x.creator === w.creator && x.id !== w.id).slice(0, 3)
-  const patch = (fn) => setWorks(works.map((x) => x.id === w.id ? fn(x) : x))
-  const like = () => { if (!user) return go('/login'); setLiked({ ...liked, [w.id]: !isL }); patch((x) => ({ ...x, likes: x.likes + (isL ? -1 : 1) })) }
-  const send = (e) => { e.preventDefault(); if (!text.trim()) return; patch((x) => ({ ...x, comments: [...x.comments, { user: me?.name || 'Admin', text: text.trim(), ago: 'Just now', mine: true }] })); setText('') }
+  const c = creator(w.creator) || { id: '', name: 'Unknown', spec: '', badge: 'Sprout' }, isL = w.liked, more = pubWorks(works).filter((x) => x.creator === w.creator && x.id !== w.id).slice(0, 3)
+  const login = () => go('/login?next=' + encodeURIComponent('/works/' + w.id))
+  const like = () => user ? act('POST', `/works/${w.id}/like`) : login()
+  const send = async (e) => { e.preventDefault(); if (!text.trim()) return; if (await act('POST', `/works/${w.id}/comments`, { text })) setText('') }
   const share = () => { navigator.clipboard?.writeText(location.href); say('Link copied') }
-  const sendReport = (e) => { e.preventDefault(); const f = new FormData(e.target); setReports([{ id: 'r' + Date.now(), kind: rep.kind, text: rep.text, work: w.id, by: me?.name || 'Admin', author: rep.author, reason: f.get('reason'), status: 'Pending', date: TODAY }, ...reports]); setRep(null); say('Report sent. Thank you.') }
+  const sendReport = async (e) => { e.preventDefault(); const f = new FormData(e.target); const ok = await act('POST', '/reports', { kind: rep.kind, work: w.id, comment: rep.comment, reason: f.get('reason') }, 'Report sent. Thank you.'); if (ok) setRep(null) }
   return <div className="wrap">
     <div className="crumb"><L to="/">Home</L> › <L to="/works">Works</L> › {w.title}</div>
     <div className="detail">
@@ -134,27 +133,27 @@ export function WorkDetail({ id }) {
         <div className="row wrapx">
           <button className={'btn' + (isL ? ' pri' : '')} onClick={like} aria-pressed={!!isL}>{isL ? '♥ Liked' : '♡ Like'} ({w.likes})</button>
           <button className="btn" onClick={share}>Share</button>
-          {user && <button className="btn" onClick={() => setRep({ kind: 'Work', text: w.title, author: c.name })}>Report</button>}
+          {user && <button className="btn" onClick={() => setRep({ kind: 'Work' })}>Report</button>}
           {!user && <span className="small muted">Log in to like this work</span>}
         </div>
         <h3 style={{ margin: '22px 0 6px' }}>Description</h3><p className="muted" style={{ maxWidth: 680 }}>{w.desc}</p>
       </div>
       <aside>
         <h2>Comments ({w.comments.length})</h2>
-        <div style={{ margin: '8px 0' }}>{w.comments.map((m, i) => <div className="cm" key={i}>
+        <div style={{ margin: '8px 0' }}>{w.comments.map((m) => <div className="cm" key={m.id}>
           <span className="av">{m.user[0].toUpperCase()}</span>
           <div className="grow">
-            <div className="row between"><b className="small">{m.user}</b><span className="small muted">{m.ago}</span></div>
-            {edit === i ? <form onSubmit={(e) => { e.preventDefault(); const v = e.target.t.value; patch((x) => ({ ...x, comments: x.comments.map((k, j) => j === i ? { ...k, text: v } : k) })); setEdit(null) }}><input name="t" type="text" defaultValue={m.text} autoFocus /><button className="btn sm pri" style={{ marginTop: 6 }}>Save</button></form> : <p>{m.text}</p>}
+            <div className="row between"><b className="small">{m.user}</b><span className="small muted">{timeAgo(m.at)}</span></div>
+            {edit === m.id ? <form onSubmit={async (e) => { e.preventDefault(); if (await act('PUT', `/works/${w.id}/comments/${m.id}`, { text: e.target.t.value })) setEdit(null) }}><input name="t" type="text" defaultValue={m.text} autoFocus /><button className="btn sm pri" style={{ marginTop: 6 }}>Save</button></form> : <p>{m.text}</p>}
             {user && <div className="row small muted" style={{ gap: 12 }}>
-              {m.mine ? <><button style={lk} onClick={() => setEdit(i)}>Edit</button><button style={lk} onClick={() => patch((x) => ({ ...x, comments: x.comments.filter((_, j) => j !== i) }))}>Delete</button></>
-                : <button style={lk} onClick={() => setRep({ kind: 'Comment', text: m.text, author: m.user })}>Report</button>}
+              {m.userId === user.id ? <><button style={lk} onClick={() => setEdit(m.id)}>Edit</button><button style={lk} onClick={() => act('DELETE', `/works/${w.id}/comments/${m.id}`)}>Delete</button></>
+                : <>{user.role === 'admin' && <button style={lk} onClick={() => act('DELETE', `/works/${w.id}/comments/${m.id}`, undefined, 'Comment deleted')}>Delete</button>}<button style={lk} onClick={() => setRep({ kind: 'Comment', comment: m.id })}>Report</button></>}
             </div>}
           </div></div>)}
           {!w.comments.length && <p className="muted small">No comments yet.</p>}
         </div>
         {user ? <form className="row" onSubmit={send}><input type="text" className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder="Write a comment…" aria-label="Write a comment" /><button className="btn pri">Send</button></form>
-          : <div className="gate"><p className="small muted">Anyone can read comments without an account.<br />Log in to write a comment & like this work.</p><div className="row" style={{ justifyContent: 'center', marginTop: 12 }}><L to="/login" className="btn pri">Login</L><L to="/login?signup" className="btn">Sign Up</L></div></div>}
+          : <div className="gate"><p className="small muted">Anyone can read comments without an account.<br />Log in to write a comment & like this work.</p><div className="row" style={{ justifyContent: 'center', marginTop: 12 }}><button className="btn pri" onClick={login}>Login</button><L to="/register" className="btn">Sign Up</L></div></div>}
         {more.length > 0 && <><h3 style={{ margin: '26px 0 10px' }}>More Works by This Creator</h3>
           <div className="mini">{more.map((m) => <L key={m.id} to={`/works/${m.id}`}><img src={workSrc(m, true)} alt={m.title} /><b className="small">{m.title}</b><div className="small muted">♥ {m.likes}</div></L>)}</div></>}
       </aside>
@@ -202,7 +201,7 @@ export function CreatorProfile({ id }) {
   if (!c) return <div className="wrap"><div className="empty" style={{ marginTop: 40 }}>Creator not found.</div></div>
   const ws = works.filter((w) => w.creator === c.id && (w.status === 'Published' || user?.id === c.id)), ex = exp[c.id] || []
   const likes = ws.reduce((a, w) => a + w.likes, 0)
-  const Exp = () => ex.length ? <div className="tl">{ex.map((e) => <div key={e.id}><b>{e.title}</b><div className="small muted">{e.role} · {e.org} · {e.start}{e.end !== e.start ? ' – ' + e.end : ''} · {e.type}</div><p className="small" style={{ marginTop: 4 }}>{e.desc}</p></div>)}</div> : <p className="muted">No project experience added yet.</p>
+  const Exp = () => ex.length ? <div className="tl">{ex.map((e) => <div key={e.id}><b>{e.title}</b><div className="small muted">{e.role} · {e.org} · {e.start}{e.end !== e.start ? ' – ' + e.end : ''} · {e.type}</div><p className="small" style={{ marginTop: 4 }}>{e.desc}</p>{e.link && <a className="small" style={{ color: 'var(--acc)' }} href={e.link} target="_blank" rel="noreferrer">View project ↗</a>}</div>)}</div> : <p className="muted">No project experience added yet.</p>
   return <>
     <div className="banner" style={{ backgroundImage: c.banner ? `url(${c.banner})` : undefined }} />
     <div className="wrap">
@@ -232,13 +231,13 @@ export function CreatorProfile({ id }) {
       {tab === 'About' && <div className="two" style={{ gridTemplateColumns: '1fr 1.2fr' }}>
         <div className="stack">
           <div className="panel"><h3>About</h3><p className="muted">{c.bio}</p></div>
-          {c.id === 'riki' && <><div className="panel"><h3>Education</h3>{education.map((e) => <div key={e[0]} style={{ marginBottom: 10 }}><b className="small">{e[0]}</b><div className="small muted">{e[1]} · {e[2]}</div></div>)}</div>
-            <div className="panel"><h3>Honors & Awards</h3>{honors.map((h) => <div className="small muted" key={h}>• {h}</div>)}</div></>}
+          {c.education?.length > 0 && <div className="panel"><h3>Education</h3>{c.education.map((e) => <div key={e[0]} style={{ marginBottom: 10 }}><b className="small">{e[0]}</b><div className="small muted">{e[1]} · {e[2]}</div></div>)}</div>}
+          {c.honors?.length > 0 && <div className="panel"><h3>Honors & Awards</h3>{c.honors.map((h) => <div className="small muted" key={h}>• {h}</div>)}</div>}
         </div>
         <div className="panel"><div className="row between" style={{ marginBottom: 12 }}><h3 style={{ margin: 0 }}>Curriculum Vitae</h3>{c.cv && <a className="btn sm" href={c.cv} download>Download CV</a>}</div>
           {c.cv ? <iframe title="CV" src={c.cv} style={{ width: '100%', height: 640, border: '1px solid var(--line)', borderRadius: 8, background: '#fff' }} /> : <p className="muted">No CV uploaded.</p>}</div>
       </div>}
-      {!user && <div className="note row between wrapx" style={{ marginTop: 28 }}><span>Portfolio and works are open to all visitors. Login / Sign Up is only needed to like and comment on works.</span><span className="row"><L to="/login" className="btn sm">Login</L><L to="/login?signup" className="btn sm pri">Sign Up</L></span></div>}
+      {!user && <div className="note row between wrapx" style={{ marginTop: 28 }}><span>Portfolio and works are open to all visitors. Login / Sign Up is only needed to like and comment on works.</span><span className="row"><L to="/login" className="btn sm">Login</L><L to="/register" className="btn sm pri">Sign Up</L></span></div>}
     </div>
   </>
 }
@@ -276,8 +275,8 @@ export function JobDetail({ id }) {
     <div className="crumb"><L to="/">Home</L> › <L to="/jobs">Jobs</L> › {j.title}</div>
     <div className="panel row between wrapx" style={{ margin: '14px 0 24px', padding: 22 }}>
       <div className="row" style={{ gap: 18 }}><JobLogo j={j} /><div><h1>{j.title}</h1><div className="muted">{j.company}</div>
-        <div className="row wrapx" style={{ gap: 6, marginTop: 8 }}><span className="pill on">{j.type}</span><span className="pill">{j.location}</span><span className="pill">Deadline: {fmt(j.deadline)}</span>{j.status === 'Closed' && <Status s="Closed" />}</div></div></div>
-      <div className="stack" style={{ minWidth: 240 }}><a className="btn pri blk" href={j.apply} target="_blank" rel="noreferrer">Apply via Studio Link ↗</a><button className="btn blk" onClick={() => { navigator.clipboard?.writeText(location.href); say('Link copied') }}>Share</button></div>
+        <div className="row wrapx" style={{ gap: 6, marginTop: 8 }}><span className="pill on">{j.type}</span><span className="pill">{j.location}</span><span className="pill">Deadline: {fmt(j.deadline)}</span>{(j.status === 'Closed' || j.deadline < today()) && <Status s="Closed" />}</div></div></div>
+      <div className="stack" style={{ minWidth: 240 }}><a className="btn pri blk" href={j.apply} target="_blank" rel="noreferrer" onClick={() => fetch(`/api/jobs/${j.id}/interest`, { method: 'POST', headers: { 'X-Requested-With': 'ficusia' } }).catch(() => {})}>Apply via Studio Link ↗</a><button className="btn blk" onClick={() => { navigator.clipboard?.writeText(location.href); say('Link copied') }}>Share</button></div>
     </div>
     <div className="two" style={{ paddingBottom: 30 }}>
       <div className="stack">
@@ -291,64 +290,5 @@ export function JobDetail({ id }) {
         {sim.length > 0 && <><h3>Similar Jobs</h3>{sim.map((x) => <L key={x.id} to={`/jobs/${x.id}`} className="jobrow" style={{ gridTemplateColumns: '48px 1fr auto' }}><JobLogo j={x} /><div><b>{x.title}</b><div className="small muted">{x.company}</div></div><span className="pill">{x.type}</span></L>)}</>}
       </div>
     </div>
-  </div>
-}
-
-/* ---------- P-08 ---------- */
-export function Auth({ guard }) {
-  const { setUser, creators, setCreators, say } = useStore()
-  const [show, setShow] = useState(false)
-  const [lg, setLg] = useState({ email: '', password: '', err: '' })
-  const [s, setS] = useState({ name: '', email: '', prog: '', status: 'Student', pw: '', pw2: '', terms: false })
-  const [tried, setTried] = useState(false)
-  const login = (e) => {
-    e.preventDefault()
-    if (!lg.email.trim() || !lg.password) return setLg({ ...lg, err: 'Enter your email and password.' })
-    if (lg.email.toLowerCase().startsWith('admin')) { setUser({ role: 'admin', id: 'admin', name: 'Admin' }); say('Welcome back, Admin'); return go('/admin') }
-    const c = creators.find((x) => x.email === lg.email.trim().toLowerCase()) || creators[0]
-    if (!c.active) return setLg({ ...lg, err: 'This account is inactive. Contact an admin.' })
-    setUser({ role: 'creator', id: c.id, name: c.name }); say(`Welcome back, ${c.name.split(' ')[0]}`); go('/creator')
-  }
-  const emailBad = s.email && !/^\S+@\S+\.\S+$/.test(s.email)
-  const errs = { name: !s.name.trim() && 'Full name is required', email: !s.email ? 'Email is required' : emailBad && 'Invalid email format', prog: !s.prog && 'Select your study program', pw: s.pw.length < 8 && 'Use at least 8 characters', pw2: s.pw2 !== s.pw && 'Passwords do not match', terms: !s.terms && 'Please accept the Terms & Conditions' }
-  const signup = (e) => {
-    e.preventDefault(); setTried(true)
-    if (Object.values(errs).some(Boolean)) return
-    const id = 'u' + Date.now()
-    const nc = { id, name: s.name.trim(), spec: s.prog, status: s.status, badge: s.status === 'Student' ? 'Sprout' : 'Sapling', email: s.email.toLowerCase(), active: true, skills: [], bio: '', links: {} }
-    setCreators([...creators, nc]); setUser({ role: 'creator', id, name: nc.name }); say('Account created. Welcome to Ficusia Hub!'); go('/creator')
-  }
-  const E = (k) => tried && errs[k]
-  return <div className="wrap">
-    {guard && <div className="note" style={{ marginTop: 22 }}><b>Login required.</b> This area is only for {guard === 'admin' ? 'Admins' : 'Creators'}. Log in to continue.</div>}
-    <div className="auth">
-      <form className="panel" onSubmit={login} noValidate>
-        <h1 style={{ marginBottom: 14 }}>Log In</h1>
-        <Field label="Email"><input type="email" value={lg.email} onChange={(e) => setLg({ ...lg, email: e.target.value, err: '' })} placeholder="name@email.com" autoComplete="email" /></Field>
-        <Field label="Password"><div className="row" style={{ gap: 6 }}><input type={show ? 'text' : 'password'} value={lg.password} onChange={(e) => setLg({ ...lg, password: e.target.value, err: '' })} autoComplete="current-password" /><button type="button" className="btn sm" onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'}</button></div></Field>
-        <div className="row between small" style={{ marginBottom: 12 }}><label className="chk"><input type="checkbox" />Remember me</label><button type="button" className="small" style={{ background: 'none', border: 0, fontWeight: 700 }} onClick={() => say('Password reset link sent (demo)')}>Forgot password?</button></div>
-        {lg.err && <div className="err" style={{ marginBottom: 10 }} role="alert">{lg.err}</div>}
-        <button className="btn pri blk">Log In</button>
-        <div className="note" style={{ margin: '16px 0', textAlign: 'center' }}>Creators & Admins log in through the same form.<br />The system redirects to the dashboard for your role.<br /><span style={{ opacity: .8 }}>Demo: any email opens the Creator dashboard; an email starting with “admin” opens Admin.</span></div>
-        <p className="small muted" style={{ textAlign: 'center' }}>Just browsing? Works, creators and jobs are open to everyone.<br /><L to="/" style={{ fontWeight: 700, color: 'var(--tx)' }}>Continue as guest (no login) →</L></p>
-      </form>
-      <form className="panel" onSubmit={signup} noValidate>
-        <h1 style={{ marginBottom: 14 }}>Create Creator Account</h1>
-        <Field label="Full Name *" err={E('name')}><input type="text" value={s.name} autoFocus={location.hash.includes('signup')} onChange={(e) => setS({ ...s, name: e.target.value })} placeholder="Full name" /></Field>
-        <Field label="Email *" err={E('email') || (emailBad && 'Invalid email format')}><input type="email" value={s.email} onChange={(e) => setS({ ...s, email: e.target.value })} placeholder="name@email.com" /></Field>
-        <div className="row" style={{ alignItems: 'flex-start' }}>
-          <div className="grow"><Field label="Study Program *" err={E('prog')}><select value={s.prog} onChange={(e) => setS({ ...s, prog: e.target.value })}><option value="">Select program</option><option>Animation</option><option>Multimedia & Networking</option><option>Other</option></select></Field></div>
-          <div className="grow"><span className="small" style={{ fontWeight: 700, display: 'block', marginBottom: 9 }}>Status *</span><div className="row">{['Student', 'Alumni'].map((x) => <label className="chk" key={x}><input type="radio" name="st" checked={s.status === x} onChange={() => setS({ ...s, status: x })} />{x}</label>)}</div></div>
-        </div>
-        <div className="row" style={{ alignItems: 'flex-start' }}>
-          <div className="grow"><Field label="Password *" err={E('pw')}><input type="password" value={s.pw} onChange={(e) => setS({ ...s, pw: e.target.value })} autoComplete="new-password" /></Field></div>
-          <div className="grow"><Field label="Confirm Password *" err={E('pw2')}><input type="password" value={s.pw2} onChange={(e) => setS({ ...s, pw2: e.target.value })} autoComplete="new-password" /></Field></div>
-        </div>
-        <label className="chk"><input type="checkbox" checked={s.terms} onChange={(e) => setS({ ...s, terms: e.target.checked })} />I agree to the Terms & Conditions</label>{E('terms') && <div className="err">{errs.terms}</div>}
-        <button className="btn pri blk" style={{ margin: '14px 0 8px' }}>Sign Up</button>
-        <p className="small muted" style={{ textAlign: 'center' }}>✓ Your account is active immediately after sign-up. No admin approval needed.</p>
-      </form>
-    </div>
-    <div className="note"><b>Initial badge follows sign-up status: Student → Sprout, Alumni → Sapling.</b><br />Badge upgrades (Sapling → Ficus, etc.) are requested by the creator and verified by Admin. Account registration itself needs no verification.</div>
   </div>
 }
