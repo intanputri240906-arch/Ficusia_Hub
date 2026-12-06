@@ -4,6 +4,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { makeSeed } from './seed.js'
+import { connectDatabase, pushToDatabase, mirror } from './database.js'
+import { pool, ping } from './db.js'
+import { registerAiScan } from './ai-scan.js'
 import { CATEGORIES, BADGES, JOB_TYPES, PROGRAMS, REPORT_REASONS, badgeRules } from '../shared/constants.js'
 
 /* ------------------------------------------------------------------ config */
@@ -31,8 +34,10 @@ async function checkPw(pw, stored) {
 /* ---------------------------------------------------------------- database */
 const DB_FILE = path.join(DATA_DIR, 'db.json')
 let db
-const save = () => { const tmp = DB_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(db)); fs.renameSync(tmp, DB_FILE) }
-if (fs.existsSync(DB_FILE)) db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))
+const dbConn = await connectDatabase() // null = database MySQL/MariaDB tidak dipakai (tetap db.json)
+const save = () => { const tmp = DB_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(db)); fs.renameSync(tmp, DB_FILE); mirror(() => db) }
+if (dbConn?.data) db = dbConn.data
+else if (fs.existsSync(DB_FILE)) db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))
 else {
   const adminEmail = (process.env.ADMIN_EMAIL || 'admin@ficusia.local').toLowerCase()
   let adminPw = process.env.ADMIN_PASSWORD, generated = false
@@ -42,6 +47,7 @@ else {
   console.log('\n  First run: database created in ' + DATA_DIR)
   console.log('  Admin login  ->  ' + adminEmail + ' / ' + adminPw + (generated ? '   (generated: write it down, it is shown only once)' : '') + '\n')
 }
+if (dbConn && !dbConn.data) await pushToDatabase(() => db) // database masih kosong: pindahkan data yang ada ke database
 
 /* ----------------------------------------------------------------- helpers */
 const rid = (p) => p + crypto.randomBytes(6).toString('hex')
@@ -107,7 +113,11 @@ app.use('/api', (req, res, next) => {
 })
 
 /* ----------------------------------------------------------------- auth */
-app.get('/api/health', (req, res) => res.json({ ok: true }))
+app.get('/api/health', h(async (req, res) => {
+  if (!pool) return res.json({ ok: true, database: 'file' }) // tanpa MySQL: data/db.json
+  try { await ping(); res.json({ ok: true, database: 'connected' }) }
+  catch (e) { console.error('  [health] database:', e.message); res.status(503).json({ ok: false, database: 'unreachable' }) }
+}))
 app.get('/api/me', (req, res) => res.json({ user: sessionUser(req.user) }))
 
 app.post('/api/auth/login', h(async (req, res) => {
@@ -204,6 +214,9 @@ app.put('/api/profile', need('creator'), (req, res) => {
   save(); res.json({ ok: true })
 })
 
+/* --------------------------------------------------------------- AI check */
+const { aiFor } = registerAiScan(app, { getDb: () => db, uploads: UPLOADS, need, bad, save, uploadUrl: UPLOAD_URL })
+
 /* ------------------------------------------------------------------ works */
 function workFields(b, old, res) {
   const title = str(b.title, 120), status = b.status === 'Draft' ? 'Draft' : 'Published'
@@ -213,7 +226,7 @@ function workFields(b, old, res) {
   const u = typeof b.url === 'string' && UPLOAD_URL.test(b.url) && !b.url.endsWith('.pdf') ? b.url : null
   const hasImage = !!(u || old?.url || old?.file)
   if (status === 'Published' && !hasImage) return bad(res, 'A work file is required.')
-  return { title, status, cat, desc: str(b.desc, 2000), tools: list(b.tools, 12, 30), ...(u && u !== old?.url ? { url: u, file: null } : {}) }
+  return { title, status, cat, desc: str(b.desc, 2000), tools: list(b.tools, 12, 30), ...(u && u !== old?.url ? { url: u, file: null } : {}), ...aiFor(u || old?.url) }
 }
 app.post('/api/works', need('creator'), (req, res) => {
   const f = workFields(req.body, null, res); if (!f) return

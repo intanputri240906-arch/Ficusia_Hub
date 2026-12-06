@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useStore, L, go, Badge, Avatar, Status, Modal, Confirm, Field, WorkCard, PasswordPanel, workSrc, fmt, timeAgo } from '../ui'
 import { upload } from '../api'
+import AiCheckPanel from '../components/AiCheckPanel'
 import { CATEGORIES, BADGES, badgeRules } from '../data'
 
 const NAV = [['/creator', 'Dashboard'], ['/creator/portfolio', 'My Portfolio'], ['/creator/experience', 'Project Experience'], ['/creator/profile', 'My Profile'], ['/creator/badge', 'Badge Status']]
@@ -122,6 +123,7 @@ function Upload({ id }) {
         <label className="btn sm" style={{ marginTop: 10 }}>{has ? 'Replace File' : 'Choose File'}<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={(ev) => pick(ev.target.files[0])} /></label>
       </div>
       {(fe || (tried && e.file)) && <div className="err" role="alert" style={{ marginBottom: 10 }}>{fe || e.file}</div>}
+      {f.url && <div style={{ marginTop: 14 }}><AiCheckPanel url={f.url} /></div>}
       <div style={{ marginTop: 16 }}>
         <Field label="Work Title *" err={tried && e.title}><input type="text" value={f.title} onChange={(ev) => setF({ ...f, title: ev.target.value })} placeholder="Enter work title" /></Field>
         <div className="row" style={{ alignItems: 'flex-start' }}>
