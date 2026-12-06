@@ -1,0 +1,12 @@
+/* Label & pemeriksaan karya AI */
+.ai-tag{position:absolute;left:10px;top:10px;z-index:2;padding:2px 9px;border-radius:99px;font-size:11px;font-weight:800;background:#2a1f3d;color:#d7b8ff;border:1px solid #5b3d8f;backdrop-filter:blur(4px)}
+.ai-tag.inline{position:static;display:inline-block}
+.ai-box{border:1px solid var(--line);border-radius:10px;background:var(--bg2);padding:14px 16px;margin:0 0 16px}
+.ai-box h4{font-size:14px;margin-bottom:8px;display:flex;gap:8px;align-items:center}
+.ai-state{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:800;border:1px solid #444}
+.ai-state.clean{color:var(--ok);border-color:#235f45}
+.ai-state.maybe{color:var(--warn);border-color:#6a5224}
+.ai-state.ai{color:var(--bad);border-color:#6a2b2b}
+.ai-box ul{margin:8px 0 0 18px;font-size:13px;color:#d6d6d6}
+.ai-box .small{margin-top:8px}
+.ai-box.ai{border-color:#6a2b2b}.ai-box.maybe{border-color:#6a5224}

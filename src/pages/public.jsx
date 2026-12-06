@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
 import { useStore, L, go, WorkCard, Badge, Avatar, JobLogo, Pager, Modal, Field, Status, fmt, workSrc, timeAgo, today } from '../ui'
 import { CATEGORIES, TOOLS, BADGES } from '../data'
+import HeroSlider from '../components/HeroSlider'
+import AiBadge from '../components/AiBadge'
 
 const q = () => new URLSearchParams((location.hash.split('?')[1] || ''))
 const pubWorks = (works) => works.filter((w) => w.status === 'Published')
@@ -13,10 +15,11 @@ export function Home() {
   const [text, setText] = useState('')
   const list = pubWorks(works).filter((w) => cat === 'All' || w.cat === cat).sort((a, b) => b.year - a.year).slice(0, 4)
   const feat = [...pubWorks(works)].sort((a, b) => b.likes - a.likes)[0]
+  const slides = [...pubWorks(works)].sort((a, b) => b.likes - a.likes).slice(0, 6)
   const submit = (e) => { e.preventDefault(); go('/works' + (text ? '?q=' + encodeURIComponent(text) : '')) }
   return <>
     <section className="hero">
-      {feat && <img src={workSrc(feat)} alt="" />}
+      {feat && <HeroSlider works={slides} creators={creators} />}
       <div className="wrap">
         <h1>Animation Creator Showcase & Careers</h1>
         <p>Browse the portfolios of Animation students and alumni. Open to everyone, no login required.</p>
@@ -25,7 +28,6 @@ export function Home() {
           <button className="btn pri">Search</button>
         </form>
       </div>
-      {feat && <L to={`/works/${feat.id}`} className="credit">Featured: {feat.title} by {creators.find((c) => c.id === feat.creator)?.name}</L>}
     </section>
     <div className="wrap">
       <div className="bar between">
@@ -125,7 +127,7 @@ export function WorkDetail({ id }) {
       <div>
         <div className="media"><img src={workSrc(w)} alt={w.title} /></div>
         <h1 style={{ marginTop: 18 }}>{w.title} <span className="muted" style={{ fontWeight: 400, fontSize: 18 }}>{w.year}</span></h1>
-        <div className="row wrapx" style={{ margin: '10px 0' }}><span className="pill on">{w.cat}</span>{w.tools.map((t) => <span className="pill" key={t}>{t}</span>)}{w.status === 'Draft' && <Status s="Draft" />}</div>
+        <div className="row wrapx" style={{ margin: '10px 0' }}><span className="pill on">{w.cat}</span><AiBadge ai={w.ai} inline />{w.tools.map((t) => <span className="pill" key={t}>{t}</span>)}{w.status === 'Draft' && <Status s="Draft" />}</div>
         <div className="row between" style={{ margin: '16px 0' }}>
           <div className="row"><Avatar c={c} cls="md" /><div><b>{c.name}</b> <Badge b={c.badge} /><div className="small muted">{c.spec}</div></div></div>
           <L to={`/creators/${c.id}`} className="btn">View Profile</L>

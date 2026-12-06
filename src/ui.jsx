@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { img } from './data'
+import AiBadge from './components/AiBadge'
 
 export const Ctx = createContext(null)
 export const useStore = () => useContext(Ctx)
@@ -90,7 +91,7 @@ export function WorkCard({ w, to }) {
   const c = creator(w.creator)
   return (
     <L to={to || `/works/${w.id}`} className="card">
-      <div className="thumb"><img src={workSrc(w, true)} alt={w.title} loading="lazy" /></div>
+      <div className="thumb"><img src={workSrc(w, true)} alt={w.title} loading="lazy" /><AiBadge ai={w.ai} /></div>
       <div className="cap">
         <b>{w.title}</b>
         <div className="meta"><span>by {c?.name}</span><span>♥ {w.likes} · ✎ {w.comments.length}</span></div>
